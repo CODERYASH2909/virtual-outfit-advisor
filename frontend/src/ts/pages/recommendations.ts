@@ -91,7 +91,8 @@ function renderPhotoState(hasPhoto: boolean): void {
     displayContainer.classList.remove("hidden");
     const currentImg = qs<HTMLImageElement>("#photo-current-img");
     const displayUrl = currentUserPhoto.processed_photo || currentUserPhoto.photo;
-    currentImg.src = getImageUrl(displayUrl) || "";
+    const photoSrc = getImageUrl(displayUrl) || "";
+    currentImg.src = photoSrc ? `${photoSrc}?v=${Date.now()}` : "";
   } else {
     uploadContainer.classList.remove("hidden");
     displayContainer.classList.add("hidden");
@@ -251,7 +252,8 @@ async function generateVirtualTryOn(): Promise<void> {
 
     resultState.classList.remove("hidden");
     const resultImg = qs<HTMLImageElement>("#tryon-result-img");
-    resultImg.src = getImageUrl(res.data.result.result_image) || "";
+    const resultSrc = getImageUrl(res.data.result.result_image) || "";
+    resultImg.src = resultSrc ? `${resultSrc}?v=${res.data.result.id || Date.now()}` : "";
 
     const applied = res.data.items_processed
       ? res.data.items_processed.filter((p: ProcessedItem) => p.status === "applied")

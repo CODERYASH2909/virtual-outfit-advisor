@@ -44,7 +44,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (res.ok && res.data && res.data.photo) {
       currentPhoto = res.data;
       const displayUrl = res.data.processed_photo || res.data.photo;
-      photoCurrentImg.src = getImageUrl(displayUrl) || "";
+      const photoSrc = getImageUrl(displayUrl) || "";
+      photoCurrentImg.src = photoSrc ? `${photoSrc}?v=${Date.now()}` : "";
       photoUploadContainer.classList.add("hidden");
       photoDisplayContainer.classList.remove("hidden");
     } else {
@@ -70,6 +71,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     if (res.ok) {
       showToast("Photo saved successfully!", "success");
+      // Clear previous preview so a stale result for the old person never stays visible
+      tryonResultImg.src = "";
+      tryonResultImg.classList.add("hidden");
+      tryonActions.classList.add("hidden");
+      tryonPlaceholder.classList.remove("hidden");
+      tryonStatus.textContent = "Waiting for selection";
       await loadCurrentPhoto();
     } else {
       showToast((res.data as any).detail || "Failed to upload photo.", "error");
@@ -154,7 +161,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       tryonLoading.classList.add("hidden");
       
       if (res.ok && res.data && res.data.success) {
-          tryonResultImg.src = getImageUrl(res.data.result.result_image) || res.data.result.result_image;
+          const resultSrc = getImageUrl(res.data.result.result_image) || res.data.result.result_image;
+          tryonResultImg.src = `${resultSrc}?v=${res.data.result.id || Date.now()}`;
           tryonResultImg.classList.remove("hidden");
           tryonActions.classList.remove("hidden");
           tryonStatus.textContent = "Complete";
