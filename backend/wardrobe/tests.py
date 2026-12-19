@@ -55,3 +55,17 @@ class WardrobeItemIsolationTests(APITestCase):
         errors = response.data.get("errors", response.data)
         self.assertIn("image", errors)
         self.assertEqual(WardrobeItem.objects.count(), 0)
+
+    def test_reconcile_upload_category_preserves_outerwear_and_fixes_default_top_jeans(self):
+        from .views import _reconcile_upload_category
+
+        jacket = WardrobeItem(user=self.user, name="Leather Jacket", category="outerwear", color="Black")
+        self.assertEqual(_reconcile_upload_category(jacket, "outerwear", "top"), "outerwear")
+
+        # User left default 'top' on 'Blue Denim Jeans' while detector found 'bottom'
+        jeans = WardrobeItem(user=self.user, name="Blue Denim Jeans", category="top", color="Blue")
+        self.assertEqual(_reconcile_upload_category(jeans, "top", "bottom"), "bottom")
+
+        # User explicitly named a shirt as 'top'; do not overwrite if detector misfires
+        shirt = WardrobeItem(user=self.user, name="White Linen Shirt", category="top", color="White")
+        self.assertEqual(_reconcile_upload_category(shirt, "top", "bottom"), "top")

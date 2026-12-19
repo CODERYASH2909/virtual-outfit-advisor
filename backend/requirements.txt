@@ -25,5 +25,3 @@ ultralytics>=8.2.0
 torch>=2.1.0
 torchvision>=0.16.0
 gradio_client>=1.5.0
-rembg>=2.0.50
-onnxruntime>=1.18.0

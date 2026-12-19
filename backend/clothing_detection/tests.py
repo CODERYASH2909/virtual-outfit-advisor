@@ -128,3 +128,16 @@ class ClothingDetectorTests(SimpleTestCase):
         self.assertIn("Could not process", message)
         self.assertIsNone(clean_path)
 
+    def test_select_primary_detection_respects_expected_category_in_multi_garment_photo(self):
+        from .isolation import _select_primary_detection, detector_category_to_vton_group
+
+        detections = [
+            {"raw_label": "short_sleeved_shirt", "category": "T-Shirt", "confidence": 0.92},
+            {"raw_label": "trousers", "category": "Pants", "confidence": 0.85},
+        ]
+        chosen_bottom = _select_primary_detection(detections, expected_category="bottom")
+        self.assertEqual(chosen_bottom["category"], "Pants")
+        self.assertEqual(detector_category_to_vton_group("Jumpsuit"), "dresses")
+        self.assertEqual(detector_category_to_vton_group("Shorts"), "lower_body")
+        self.assertEqual(detector_category_to_vton_group("Jacket"), "upper_body")
+

@@ -12,11 +12,18 @@ with the normalized detection contract returned by ``detect()``.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Any
 
 from django.conf import settings
+
+# Ensure Ultralytics writes config to a writable directory in restricted environments
+if "YOLO_CONFIG_DIR" not in os.environ:
+    _cfg_dir = Path(getattr(settings, "MEDIA_ROOT", Path(__file__).resolve().parent.parent / "media")) / "tryon_temp" / "ultralytics_cfg"
+    _cfg_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["YOLO_CONFIG_DIR"] = str(_cfg_dir)
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +35,9 @@ LABEL_TO_CATEGORY: dict[str, str] = {
     "long sleeve shirt": "Shirt",
     "long sleeved shirt": "Shirt",
     "blouse": "Shirt",
+    "polo": "Shirt",
+    "polo shirt": "Shirt",
+    "dress shirt": "Shirt",
     "t-shirt": "T-Shirt",
     "t shirt": "T-Shirt",
     "tshirt": "T-Shirt",
@@ -42,6 +52,9 @@ LABEL_TO_CATEGORY: dict[str, str] = {
     "sweatshirt": "Hoodie",
     "jacket": "Jacket",
     "coat": "Jacket",
+    "trench coat": "Jacket",
+    "denim jacket": "Jacket",
+    "leather jacket": "Jacket",
     "outerwear": "Jacket",
     "outwear": "Jacket",
     "short sleeve outwear": "Jacket",
@@ -61,11 +74,21 @@ LABEL_TO_CATEGORY: dict[str, str] = {
     "denim": "Jeans",
     "pants": "Pants",
     "trousers": "Pants",
+    "chinos": "Pants",
+    "slacks": "Pants",
+    "leggings": "Pants",
+    "joggers": "Pants",
+    "sweatpants": "Pants",
+    "cargo pants": "Pants",
     "shorts": "Shorts",
     "short pants": "Shorts",
     "skirt": "Skirt",
     # Full body
     "dress": "Dress",
+    "sundress": "Dress",
+    "maxi dress": "Dress",
+    "midi dress": "Dress",
+    "mini dress": "Dress",
     "long sleeve dress": "Dress",
     "long sleeved dress": "Dress",
     "short sleeve dress": "Dress",
@@ -73,6 +96,13 @@ LABEL_TO_CATEGORY: dict[str, str] = {
     "sling dress": "Dress",
     "vest dress": "Dress",
     "gown": "Dress",
+    "jumpsuit": "Jumpsuit",
+    "romper": "Jumpsuit",
+    "overall": "Jumpsuit",
+    "overalls": "Jumpsuit",
+    "dungarees": "Jumpsuit",
+    "bodysuit": "Jumpsuit",
+    "tracksuit": "Jumpsuit",
     # Footwear
     "shoes": "Shoes",
     "shoe": "Shoes",

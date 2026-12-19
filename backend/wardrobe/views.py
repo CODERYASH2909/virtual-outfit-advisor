@@ -5,13 +5,88 @@ from rest_framework import viewsets, status, permissions, serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from clothing_detection.isolation import isolate_garment
+from clothing_detection.isolation import isolate_garment, WARDROBE_CATEGORY_TO_VTON_GROUP
 from core.mixins import OwnerQuerysetMixin
 from .models import WardrobeItem, Outfit
 from .serializers import WardrobeItemSerializer, OutfitSerializer
 from .filters import WardrobeItemFilter
 
 logger = logging.getLogger(__name__)
+
+
+def _reconcile_upload_category(item: WardrobeItem, user_choice: str, auto_category: str | None) -> str:
+    """Reconcile user-selected wardrobe category with YOLO-detected category without blind overrides."""
+    if not auto_category:
+        return user_choice
+
+    user_group = WARDROBE_CATEGORY_TO_VTON_GROUP.get(user_choice)
+    auto_group = WARDROBE_CATEGORY_TO_VTON_GROUP.get(auto_category)
+
+    # Preserve user choice within the same body region (e.g. keep 'outerwear' when detector says 'top')
+    # or when user explicitly chose 'sportswear'
+    if user_choice == "sportswear" or (user_group and user_group == auto_group):
+        return user_choice
+
+    # Check item name/tags for lexical hints before overriding a cross-group user choice
+    text = f"{item.name} {item.tags}".lower()
+    if user_choice == "top" and any(kw in text for kw in ("jean", "trouser", "pant", "short", "skirt", "dress", "gown", "jumpsuit")):
+        logger.info(
+            "Category corrected from default 'top' via detection+name: user_choice=%r → detected=%r (%s)",
+            user_choice, auto_category, item.name,
+        )
+        return auto_category
+
+    logger.warning(
+        "Upload category discrepancy kept as user_choice=%r (detected=%r for %r); "
+        "will be cross-checked during Virtual Try-On.",
+        user_choice, auto_category, item.name,
+    )
+    return user_choice
+
+
+def _process_uploaded_garment_image(item: WardrobeItem, user_choice: str, update_category: bool = True) -> None:
+    """Run garment isolation on an uploaded WardrobeItem image without blind category overwrites."""
+    if not (item.image and item.image.storage.exists(item.image.name)):
+        return
+
+    raw_upload_path = item.image.path
+    raw_upload_name = item.image.name
+
+    logger.info(
+        "Processing wardrobe upload: id=%s name=%r, user_category=%r, path=%s",
+        item.id, item.name, user_choice, raw_upload_path,
+    )
+
+    success, message, clean_path, auto_category = isolate_garment(
+        raw_upload_path,
+        expected_category=user_choice,
+        item_name=item.name,
+    )
+
+    if success:
+        try:
+            item.image.storage.delete(raw_upload_name)
+        except Exception:
+            pass
+
+        item.image = clean_path
+        update_fields = ["image"]
+        if update_category and auto_category:
+            reconciled = _reconcile_upload_category(item, user_choice, auto_category)
+            if reconciled != item.category:
+                item.category = reconciled
+                update_fields.append("category")
+
+        item.save(update_fields=update_fields)
+        logger.info(
+            "Wardrobe item saved (isolated): id=%d, name=%r, category=%r, detected=%r, image=%s",
+            item.id, item.name, item.category, auto_category, item.image.name,
+        )
+    else:
+        logger.warning(
+            "Garment isolation failed for %r (keeping original image): %s",
+            item.name, message,
+        )
 
 
 class WardrobeItemViewSet(OwnerQuerysetMixin, viewsets.ModelViewSet):
@@ -24,82 +99,14 @@ class WardrobeItemViewSet(OwnerQuerysetMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         item = serializer.save(user=self.request.user)
-        if item.image and item.image.storage.exists(item.image.name):
-            raw_upload_path = item.image.path
-            raw_upload_name = item.image.name
-
-            logger.info(
-                "Processing wardrobe upload: name=%r, user_category=%r, path=%s",
-                item.name, item.category, raw_upload_path,
-            )
-
-            success, message, clean_path, auto_category = isolate_garment(raw_upload_path)
-
-            if success:
-                # Garment isolated successfully — replace image with clean version
-                try:
-                    item.image.storage.delete(raw_upload_name)
-                except Exception:
-                    pass
-
-                item.image = clean_path
-
-                # Use AI-detected category only when isolation succeeded
-                if auto_category:
-                    user_choice = serializer.validated_data.get("category", "")
-                    if user_choice != auto_category:
-                        logger.info(
-                            "Category overridden by AI detection: user_choice=%r → detected=%r",
-                            user_choice, auto_category,
-                        )
-                    item.category = auto_category
-
-                item.save(update_fields=["image", "category"])
-                logger.info(
-                    "Wardrobe item saved (isolated): id=%d, name=%r, category=%r, image=%s",
-                    item.id, item.name, item.category, item.image.name,
-                )
-            else:
-                # Garment isolation failed — keep original uploaded image so the item is still saved.
-                # This happens when YOLO's COCO weights don't recognise the clothing in the photo.
-                logger.warning(
-                    "Garment isolation failed for %r (keeping original image): %s",
-                    item.name, message,
-                )
-                # item already has its original image saved by DRF; nothing more to do.
+        user_choice = serializer.validated_data.get("category", item.category)
+        _process_uploaded_garment_image(item, user_choice, update_category=True)
 
     def perform_update(self, serializer):
         item = serializer.save()
         if "image" in self.request.FILES:
-            if item.image and item.image.storage.exists(item.image.name):
-                raw_upload_path = item.image.path
-                raw_upload_name = item.image.name
-
-                success, message, clean_path, auto_category = isolate_garment(raw_upload_path)
-
-                if success:
-                    # Replace with isolated image on success
-                    try:
-                        item.image.storage.delete(raw_upload_name)
-                    except Exception:
-                        pass
-
-                    item.image = clean_path
-                    update_fields = ["image"]
-                    if auto_category:
-                        item.category = auto_category
-                        update_fields.append("category")
-                        logger.info(
-                            "Updated item %d category to %r via re-upload detection",
-                            item.id, auto_category,
-                        )
-                    item.save(update_fields=update_fields)
-                else:
-                    # Isolation failed — keep original uploaded image (item is still saved)
-                    logger.warning(
-                        "Garment isolation failed on update for item %d (keeping original image): %s",
-                        item.id, message,
-                    )
+            user_choice = serializer.validated_data.get("category", item.category)
+            _process_uploaded_garment_image(item, user_choice, update_category=True)
 
     @action(detail=True, methods=["post"])
     def mark_worn(self, request, pk=None):

@@ -31,8 +31,9 @@ class UserTryOnPhoto(models.Model):
 class TryOnResult(models.Model):
     """A generated Virtual Try-On preview image.
 
-    Stores the composite result so that repeated requests for the same
-    recommendation + photo pair can be served from cache.
+    Stores the AI-generated result keyed by exact person image hash,
+    garment image hash, resolved category, and model version so changing
+    the person photo, garment, or model always invalidates the cache.
     """
 
     user = models.ForeignKey(
@@ -54,6 +55,10 @@ class TryOnResult(models.Model):
         null=True,
         blank=True,
     )
+    person_image_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    garment_image_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    category = models.CharField(max_length=64, blank=True, default="")
+    model_version = models.CharField(max_length=64, blank=True, default="")
     result_image = models.ImageField(upload_to="tryon_results/")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -61,6 +66,12 @@ class TryOnResult(models.Model):
         ordering = ["-created_at"]
         verbose_name = "Try-On Result"
         verbose_name_plural = "Try-On Results"
+        indexes = [
+            models.Index(
+                fields=["user", "person_image_hash", "garment_image_hash", "category", "model_version"],
+                name="tryon_cache_lookup_idx",
+            ),
+        ]
 
     def __str__(self):
-        return f"Try-On #{self.pk} for {self.user.email}"
+        return f"Try-On #{self.pk} ({self.model_version or 'legacy'}) for {self.user.email}"

@@ -16,7 +16,18 @@ from .serializers import (
     TryOnResultSerializer,
     GenerateTryOnRequestSerializer,
 )
-from .services import run_virtual_tryon, map_category_to_cloth_type, get_or_create_processed_photo
+from .services import (
+    GarmentValidationError,
+    MODEL_VERSION,
+    TryOnInferenceError,
+    compute_category_signature,
+    compute_file_sha256,
+    compute_garments_hash,
+    get_or_create_processed_photo,
+    map_category_to_cloth_type,
+    run_virtual_tryon,
+    validate_and_resolve_garment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +45,7 @@ class UserTryOnPhotoView(APIView):
 
     def get(self, request):
         try:
-            photo = request.user.tryon_photo
+            photo = UserTryOnPhoto.objects.get(user=request.user)
             return Response(UserTryOnPhotoSerializer(photo).data)
         except UserTryOnPhoto.DoesNotExist:
             return Response(
@@ -66,17 +77,38 @@ class UserTryOnPhotoView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Remove previous processed photo file before saving the new upload
+        existing_photo = UserTryOnPhoto.objects.filter(user=request.user).first()
+        if existing_photo and existing_photo.processed_photo:
+            try:
+                old_proc_path = existing_photo.processed_photo.path
+                existing_photo.processed_photo.delete(save=False)
+                if os.path.exists(old_proc_path):
+                    os.remove(old_proc_path)
+            except Exception as exc:
+                logger.warning("Could not delete previous processed photo (%s)", exc)
+
+        # Remove old raw photo file as well so stale files never linger
+        if existing_photo and existing_photo.photo:
+            try:
+                old_raw_path = existing_photo.photo.path
+                existing_photo.photo.delete(save=False)
+                if os.path.exists(old_raw_path):
+                    os.remove(old_raw_path)
+            except Exception as exc:
+                logger.warning("Could not delete previous raw photo (%s)", exc)
+
         photo_obj, created = UserTryOnPhoto.objects.update_or_create(
             user=request.user,
             defaults={"photo": photo_file, "processed_photo": None},
         )
 
-        # Build permanent base character photo ONCE upon upload
+        # Build hash-verified normalized person photo ONCE upon upload
         try:
             get_or_create_processed_photo(photo_obj)
             photo_obj.refresh_from_db()
         except Exception as exc:
-            logger.warning("Single-time base character preprocessing failed on upload (%s)", exc)
+            logger.warning("Person photo preprocessing failed on upload (%s)", exc)
 
         return Response(
             UserTryOnPhotoSerializer(photo_obj).data,
@@ -85,7 +117,7 @@ class UserTryOnPhotoView(APIView):
 
     def delete(self, request):
         try:
-            photo = request.user.tryon_photo
+            photo = UserTryOnPhoto.objects.get(user=request.user)
             if photo.photo:
                 photo.photo.delete(save=False)
             if photo.processed_photo:
@@ -120,9 +152,9 @@ class GenerateTryOnView(APIView):
         rec_id = serializer.validated_data.get("recommendation_id")
         item_id = serializer.validated_data.get("wardrobe_item_id")
 
-        # 1. Check user photo.
+        # 1. Check user photo (always fetch fresh from DB, never rely on cached OneToOne descriptor).
         try:
-            photo_obj = request.user.tryon_photo
+            photo_obj = UserTryOnPhoto.objects.get(user=request.user)
         except UserTryOnPhoto.DoesNotExist:
             return Response(
                 {
@@ -140,7 +172,7 @@ class GenerateTryOnView(APIView):
         if rec_id:
             try:
                 recommendation = Recommendation.objects.get(id=rec_id, user=request.user)
-                items = recommendation.items.all()
+                items = list(recommendation.items.all())
                 for item in items:
                     cloth_type = map_category_to_cloth_type(item.category)
                     # Only include items that both have an image AND a supported VTON category
@@ -148,7 +180,9 @@ class GenerateTryOnView(APIView):
                         garment_items.append({
                             "name": item.name,
                             "category": item.category,
+                            "tags": item.tags,
                             "image_path": item.image.path,
+                            "updated_at": item.updated_at,
                         })
             except Recommendation.DoesNotExist:
                 return Response(
@@ -191,7 +225,6 @@ class GenerateTryOnView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            import os
             if not os.path.exists(wardrobe_item_obj.image.path):
                 return Response(
                     {
@@ -207,8 +240,7 @@ class GenerateTryOnView(APIView):
             # Check supported VTON category
             cloth_type = map_category_to_cloth_type(wardrobe_item_obj.category)
             if not cloth_type:
-                from wardrobe.models import WardrobeItem as WI
-                cat_display = dict(WI.CATEGORY_CHOICES).get(wardrobe_item_obj.category, wardrobe_item_obj.category)
+                cat_display = dict(WardrobeItem.CATEGORY_CHOICES).get(wardrobe_item_obj.category, wardrobe_item_obj.category)
                 return Response(
                     {
                         "success": False,
@@ -226,7 +258,9 @@ class GenerateTryOnView(APIView):
             garment_items.append({
                 "name": wardrobe_item_obj.name,
                 "category": wardrobe_item_obj.category,
+                "tags": wardrobe_item_obj.tags,
                 "image_path": wardrobe_item_obj.image.path,
+                "updated_at": wardrobe_item_obj.updated_at,
             })
 
         if not garment_items:
@@ -238,66 +272,111 @@ class GenerateTryOnView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # 3. Check cache: serve existing TryOnResult if photo hasn't changed since result was created
-        if item_id:
+        # 3. Validate garments & compute deterministic cache key
+        #    (user + person_image_hash + garment_image_hash + category + model_version)
+        if not photo_obj.photo or not os.path.exists(photo_obj.photo.path):
+            return Response(
+                {
+                    "success": False,
+                    "message": "Your uploaded Try-On photo could not be found on disk. Please re-upload it.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        person_image_hash = compute_file_sha256(photo_obj.photo.path)
+
+        validated_for_cache = []
+        is_single = len(garment_items) == 1
+        try:
+            for item in garment_items:
+                try:
+                    validated_for_cache.append(validate_and_resolve_garment(item))
+                except GarmentValidationError:
+                    if is_single or map_category_to_cloth_type(item.get("category", "")) is not None:
+                        raise
+        except GarmentValidationError as exc:
+            logger.warning("Virtual Try-On rejected due to garment validation: %s", exc)
+            return Response(
+                {"success": False, "message": str(exc), "validation_error": True},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not validated_for_cache:
+            return Response(
+                {
+                    "success": False,
+                    "message": "None of the selected items are valid clothing garments for Virtual Try-On.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        garment_image_hash = compute_garments_hash(validated_for_cache)
+        category_sig = compute_category_signature(validated_for_cache)
+        force_refresh = bool(request.data.get("force_refresh", False))
+
+        if not force_refresh:
             existing = (
-                TryOnResult.objects.filter(user=request.user, wardrobe_item=wardrobe_item_obj)
+                TryOnResult.objects.filter(
+                    user=request.user,
+                    person_image_hash=person_image_hash,
+                    garment_image_hash=garment_image_hash,
+                    category=category_sig,
+                    model_version=MODEL_VERSION,
+                )
                 .order_by("-created_at")
                 .first()
             )
             if existing and existing.result_image:
                 try:
-                    if os.path.exists(existing.result_image.path) and existing.created_at >= photo_obj.uploaded_at:
-                        logger.info("Serving cached TryOnResult %d for wardrobe item %s", existing.id, item_id)
-                        return Response(
-                            {
-                                "success": True,
-                                "result": TryOnResultSerializer(existing).data,
-                                "items_processed": [
-                                    {
-                                        "name": wardrobe_item_obj.name,
-                                        "category": wardrobe_item_obj.category,
-                                        "cloth_type": cloth_type,
-                                        "status": "applied",
-                                    }
-                                ],
-                            },
-                            status=status.HTTP_200_OK,
+                    res_path = existing.result_image.path
+                    is_legacy_paste = "tryon_avatar_" in Path(res_path).name
+                    if os.path.exists(res_path) and not is_legacy_paste:
+                        logger.info(
+                            "Serving hash-verified cached TryOnResult %d (person=%s, garm=%s, cat=%s, model=%s)",
+                            existing.id, person_image_hash[:12], garment_image_hash[:12], category_sig, MODEL_VERSION,
                         )
-                except Exception as exc:
-                    logger.warning("Cache check failed for item %s: %s", item_id, exc)
-        elif rec_id:
-            existing = (
-                TryOnResult.objects.filter(user=request.user, recommendation=recommendation)
-                .order_by("-created_at")
-                .first()
-            )
-            if existing and existing.result_image:
-                try:
-                    if os.path.exists(existing.result_image.path) and existing.created_at >= photo_obj.uploaded_at:
-                        logger.info("Serving cached TryOnResult %d for recommendation %s", existing.id, rec_id)
                         return Response(
                             {
                                 "success": True,
+                                "cached": True,
                                 "result": TryOnResultSerializer(existing).data,
                                 "items_processed": [
                                     {
                                         "name": item.get("name", "garment"),
                                         "category": item.get("category"),
-                                        "cloth_type": map_category_to_cloth_type(item.get("category", "")),
+                                        "cloth_type": item["cloth_type"],
+                                        "vton_category": item["vton_category"],
+                                        "model_version": MODEL_VERSION,
                                         "status": "applied",
                                     }
-                                    for item in garment_items
+                                    for item in validated_for_cache
                                 ],
                             },
                             status=status.HTTP_200_OK,
                         )
                 except Exception as exc:
-                    logger.warning("Cache check failed for rec %s: %s", rec_id, exc)
+                    logger.warning("Cache lookup failed: %s", exc)
 
-        # 4. Run try-on using saved permanent base character photo.
+        # 4. Run AI-only Virtual Try-On using the exact uploaded person photo & garment(s).
         try:
             result_path, items_processed = run_virtual_tryon(photo_obj, garment_items)
+        except GarmentValidationError as exc:
+            logger.warning("Virtual Try-On rejected due to garment validation: %s", exc)
+            return Response(
+                {"success": False, "message": str(exc), "validation_error": True},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except TryOnInferenceError as exc:
+            logger.error("AI Virtual Try-On unavailable: %s | attempts=%s", exc, exc.attempts)
+            return Response(
+                {
+                    "success": False,
+                    "error_type": "ai_unavailable",
+                    "message": str(exc),
+                    "attempts": exc.attempts,
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         except (ValueError, RuntimeError) as exc:
             logger.error("Virtual Try-On failed: %s", exc)
             return Response(
@@ -305,18 +384,23 @@ class GenerateTryOnView(APIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
-        # 5. Save the result.
+        # 5. Save the result keyed by exact hashes, category, and model version.
         relative_path = Path(result_path).relative_to(settings.MEDIA_ROOT)
         result_obj = TryOnResult.objects.create(
             user=request.user,
             recommendation=recommendation,
             wardrobe_item=wardrobe_item_obj,
+            person_image_hash=person_image_hash,
+            garment_image_hash=garment_image_hash,
+            category=category_sig,
+            model_version=MODEL_VERSION,
             result_image=str(relative_path),
         )
 
         return Response(
             {
                 "success": True,
+                "cached": False,
                 "result": TryOnResultSerializer(result_obj).data,
                 "items_processed": items_processed,
             },

@@ -49,6 +49,7 @@ DETECTOR_CATEGORY_TO_WARDROBE_CATEGORY: dict[str, str] = {
     "Skirt": "bottom",
     # Full body
     "Dress": "dress",
+    "Jumpsuit": "dress",
     # Footwear
     "Shoes": "footwear",
     "Sneakers": "footwear",
@@ -61,11 +62,31 @@ DETECTOR_CATEGORY_TO_WARDROBE_CATEGORY: dict[str, str] = {
     "Bag": "bag",
 }
 
-# Categories that are "top" type — used for garment-specific validation
+# Categories grouped by body region / VTON role
 TOP_CATEGORIES = {"Shirt", "T-Shirt", "Hoodie", "Sweater"}
 BOTTOM_CATEGORIES = {"Jeans", "Pants", "Shorts", "Skirt"}
-DRESS_CATEGORIES = {"Dress"}
+DRESS_CATEGORIES = {"Dress", "Jumpsuit"}
 OUTERWEAR_CATEGORIES = {"Jacket", "Blazer"}
+
+WARDROBE_CATEGORY_TO_VTON_GROUP: dict[str, str] = {
+    "top": "upper_body",
+    "outerwear": "upper_body",
+    "bottom": "lower_body",
+    "dress": "dresses",
+}
+
+
+def detector_category_to_vton_group(category: str | None) -> str | None:
+    """Map a detector canonical category (e.g. 'Pants', 'Shirt', 'Dress') to VTON group."""
+    if not category:
+        return None
+    if category in TOP_CATEGORIES or category in OUTERWEAR_CATEGORIES:
+        return "upper_body"
+    if category in BOTTOM_CATEGORIES:
+        return "lower_body"
+    if category in DRESS_CATEGORIES:
+        return "dresses"
+    return None
 
 
 def _cleanup_mask(mask: np.ndarray, min_blob_ratio: float = 0.01) -> np.ndarray:
@@ -172,14 +193,115 @@ def _validate_mask(
     return True, ""
 
 
-def isolate_garment(image_input: str | Path | Any) -> tuple[bool, str, str | None, str | None]:
+def _select_primary_detection(
+    valid_detections: list[dict[str, Any]],
+    expected_category: str | None = None,
+) -> dict[str, Any]:
+    """Choose the primary garment detection, respecting expected_category when present."""
+    expected_group = WARDROBE_CATEGORY_TO_VTON_GROUP.get((expected_category or "").strip().lower())
+    if expected_group:
+        matching = [
+            d for d in valid_detections
+            if detector_category_to_vton_group(d.get("category")) == expected_group
+        ]
+        if matching:
+            chosen = max(matching, key=lambda x: x["confidence"])
+            logger.info(
+                "Selected detection matching expected_category=%r (%s): raw_label=%r conf=%.4f",
+                expected_category, expected_group, chosen.get("raw_label"), chosen["confidence"],
+            )
+            return chosen
+
+    return max(valid_detections, key=lambda x: x["confidence"])
+
+
+def _apply_mask_and_crop(
+    image_path: str,
+    mask_data: np.ndarray,
+) -> tuple[bool, str, Image.Image | None]:
+    """Apply a YOLO binary mask to an image and crop cleanly to the garment bbox."""
+    try:
+        with Image.open(image_path) as orig_img:
+            img = ImageOps.exif_transpose(orig_img).convert("RGBA")
+            orig_w, orig_h = img.size
+            img_array = np.array(img)
+    except Exception as exc:
+        logger.error("Failed to open image %s: %s", image_path, exc)
+        return False, "Could not process the uploaded image. Please ensure it is a valid image file.", None
+
+    mask_h, mask_w = mask_data.shape[:2]
+    if (mask_h, mask_w) != (orig_h, orig_w):
+        logger.info(
+            "Resizing mask from %dx%d to %dx%d to match image",
+            mask_w, mask_h, orig_w, orig_h,
+        )
+        mask_data = cv2.resize(
+            mask_data.astype(np.uint8), (orig_w, orig_h),
+            interpolation=cv2.INTER_NEAREST,
+        )
+
+    clean_mask = _cleanup_mask(mask_data, min_blob_ratio=0.01)
+    logger.info(
+        "Mask after cleanup: %d garment pixels (was %d)",
+        int(clean_mask.sum()), int(mask_data.sum()),
+    )
+
+    result_array = img_array.copy()
+    result_array[:, :, 3] = clean_mask * 255
+    result_img = Image.fromarray(result_array, mode="RGBA")
+
+    alpha_channel = result_img.split()[-1]
+    bbox = alpha_channel.getbbox()
+    if not bbox:
+        return (
+            False,
+            "Could not isolate the garment — the resulting image was empty. "
+            "Please try a different photo.",
+            None,
+        )
+
+    pad = 10
+    final_crop_box = (
+        max(0, bbox[0] - pad),
+        max(0, bbox[1] - pad),
+        min(orig_w, bbox[2] + pad),
+        min(orig_h, bbox[3] + pad),
+    )
+    final_garment = result_img.crop(final_crop_box)
+    crop_w = final_crop_box[2] - final_crop_box[0]
+    crop_h = final_crop_box[3] - final_crop_box[1]
+    logger.info(
+        "Final garment crop: %dx%d (from bbox [%d,%d,%d,%d] + %dpx padding)",
+        crop_w, crop_h, bbox[0], bbox[1], bbox[2], bbox[3], pad,
+    )
+
+    final_alpha = np.array(final_garment.split()[-1])
+    solid_pixels = np.count_nonzero(final_alpha > 0)
+    if solid_pixels < 1000:
+        return (
+            False,
+            "The isolated garment is too small or incomplete. "
+            "Please upload a clearer, larger image of the clothing item.",
+            None,
+        )
+
+    return True, "ok", final_garment
+
+
+def isolate_garment(
+    image_input: str | Path | Any,
+    expected_category: str | None = None,
+    item_name: str | None = None,
+) -> tuple[bool, str, str | None, str | None]:
     """Isolate garment from uploaded image, removing person body & background.
 
-    Uses YOLO segmentation mask as the primary garment boundary. No rembg.
-    No aggressive skin removal. Validates mask integrity before saving.
+    Uses YOLO segmentation mask as the primary garment boundary. When multiple
+    garments appear in a photo, prefers detections matching expected_category.
 
     Args:
         image_input: Path to uploaded image file.
+        expected_category: Optional user-selected wardrobe category hint.
+        item_name: Optional item name for diagnostic logging.
 
     Returns:
         tuple of (success, message, clean_image_path, detected_wardrobe_category)
@@ -223,16 +345,21 @@ def isolate_garment(image_input: str | Path | Any) -> tuple[bool, str, str | Non
             None,
         )
 
-    # Pick the detection with highest confidence
-    primary_det = max(valid_detections, key=lambda x: x["confidence"])
+    # Pick the best matching detection (respecting expected_category when multi-garment)
+    primary_det = _select_primary_detection(valid_detections, expected_category=expected_category)
     detected_category = primary_det["category"]
     raw_label = primary_det.get("raw_label", "unknown")
     confidence = primary_det["confidence"]
     wardrobe_category = DETECTOR_CATEGORY_TO_WARDROBE_CATEGORY.get(detected_category)
 
     logger.info(
-        "Primary detection: raw_label=%r → category=%s → wardrobe=%s (conf=%.4f)",
-        raw_label, detected_category, wardrobe_category, confidence,
+        "Primary detection for %r (expected=%r): raw_label=%r → category=%s → wardrobe=%s (conf=%.4f)",
+        item_name or os.path.basename(image_path),
+        expected_category,
+        raw_label,
+        detected_category,
+        wardrobe_category,
+        confidence,
     )
 
     # ── 2. Verify we have a segmentation mask ────────────────────────
@@ -247,44 +374,16 @@ def isolate_garment(image_input: str | Path | Any) -> tuple[bool, str, str | Non
             wardrobe_category,
         )
 
-    # ── 3. Open original image ───────────────────────────────────────
-    try:
-        with Image.open(image_path) as orig_img:
-            img = ImageOps.exif_transpose(orig_img).convert("RGBA")
-            orig_w, orig_h = img.size
-            img_array = np.array(img)  # (H, W, 4)
-
-        logger.info("Original image: %dx%d", orig_w, orig_h)
-
-    except Exception as exc:
-        logger.error("Failed to open image %s: %s", image_path, exc)
-        return (
-            False,
-            "Could not process the uploaded image. Please ensure it is a valid image file.",
-            None,
-            None,
-        )
-
-    # ── 4. Ensure mask matches image dimensions ──────────────────────
+    # ── 3. Validate mask integrity before cropping ───────────────────
+    with Image.open(image_path) as orig_img:
+        orig_w, orig_h = ImageOps.exif_transpose(orig_img).size
     mask_h, mask_w = mask_data.shape[:2]
-    if (mask_h, mask_w) != (orig_h, orig_w):
-        logger.info(
-            "Resizing mask from %dx%d to %dx%d to match image",
-            mask_w, mask_h, orig_w, orig_h,
-        )
-        mask_data = cv2.resize(
-            mask_data.astype(np.uint8), (orig_w, orig_h),
-            interpolation=cv2.INTER_NEAREST,
-        )
-
-    # ── 5. Clean up the mask (fill tiny holes, remove small blobs) ──
-    clean_mask = _cleanup_mask(mask_data, min_blob_ratio=0.01)
-    logger.info(
-        "Mask after cleanup: %d garment pixels (was %d)",
-        int(clean_mask.sum()), int(mask_data.sum()),
+    resized_mask = (
+        cv2.resize(mask_data.astype(np.uint8), (orig_w, orig_h), interpolation=cv2.INTER_NEAREST)
+        if (mask_h, mask_w) != (orig_h, orig_w)
+        else mask_data
     )
-
-    # ── 6. Validate mask integrity ───────────────────────────────────
+    clean_mask = _cleanup_mask(resized_mask, min_blob_ratio=0.01)
     is_valid, reason = _validate_mask(
         clean_mask, primary_det["bounding_box"], detected_category,
     )
@@ -292,54 +391,12 @@ def isolate_garment(image_input: str | Path | Any) -> tuple[bool, str, str | Non
         logger.warning("Mask validation failed for %s: %s", image_path, reason)
         return (False, reason, None, wardrobe_category)
 
-    # ── 7. Apply mask to original image → transparent RGBA ───────────
-    # Set alpha channel: 255 where garment, 0 where not
-    result_array = img_array.copy()
-    result_array[:, :, 3] = clean_mask * 255
+    # ── 4. Apply mask & crop ─────────────────────────────────────────
+    ok, msg, final_garment = _apply_mask_and_crop(image_path, clean_mask)
+    if not ok or final_garment is None:
+        return (False, msg, None, wardrobe_category)
 
-    result_img = Image.fromarray(result_array, mode="RGBA")
-
-    # ── 8. Crop to non-transparent bounding box with padding ─────────
-    alpha_channel = result_img.split()[-1]
-    bbox = alpha_channel.getbbox()
-    if not bbox:
-        return (
-            False,
-            "Could not isolate the garment — the resulting image was empty. "
-            "Please try a different photo.",
-            None,
-            wardrobe_category,
-        )
-
-    pad = 10
-    final_crop_box = (
-        max(0, bbox[0] - pad),
-        max(0, bbox[1] - pad),
-        min(orig_w, bbox[2] + pad),
-        min(orig_h, bbox[3] + pad),
-    )
-    final_garment = result_img.crop(final_crop_box)
-
-    crop_w = final_crop_box[2] - final_crop_box[0]
-    crop_h = final_crop_box[3] - final_crop_box[1]
-    logger.info(
-        "Final garment crop: %dx%d (from bbox [%d,%d,%d,%d] + %dpx padding)",
-        crop_w, crop_h, bbox[0], bbox[1], bbox[2], bbox[3], pad,
-    )
-
-    # ── 9. Final quality check ───────────────────────────────────────
-    final_alpha = np.array(final_garment.split()[-1])
-    solid_pixels = np.count_nonzero(final_alpha > 0)
-    if solid_pixels < 1000:
-        return (
-            False,
-            "The isolated garment is too small or incomplete. "
-            "Please upload a clearer, larger image of the clothing item.",
-            None,
-            wardrobe_category,
-        )
-
-    # ── 10. Save clean transparent PNG ───────────────────────────────
+    # ── 5. Save clean transparent PNG ────────────────────────────────
     clean_dir = Path(settings.MEDIA_ROOT) / "wardrobe" / "clean"
     clean_dir.mkdir(parents=True, exist_ok=True)
     filename = f"garment_clean_{uuid.uuid4().hex[:12]}.png"
@@ -349,10 +406,72 @@ def isolate_garment(image_input: str | Path | Any) -> tuple[bool, str, str | Non
     rel_path = f"wardrobe/clean/{filename}"
 
     logger.info(
-        "✓ Garment isolated successfully: path=%s, category=%s→%s, "
-        "confidence=%.4f, raw_label=%r, solid_pixels=%d, size=%dx%d",
-        rel_path, detected_category, wardrobe_category,
-        confidence, raw_label, solid_pixels, crop_w, crop_h,
+        "✓ Garment isolated successfully: path=%s, category=%s→%s, confidence=%.4f, raw_label=%r",
+        rel_path, detected_category, wardrobe_category, confidence, raw_label,
     )
 
     return True, "Garment successfully isolated.", rel_path, wardrobe_category
+
+
+def extract_matching_garment_image(
+    image_path: str,
+    target_vton_group: str,
+    output_dir: Path | str | None = None,
+) -> str | None:
+    """Extract only the garment matching target_vton_group into a temporary PNG.
+
+    Used when a stored wardrobe image is an un-isolated photo containing multiple
+    garments (e.g. model wearing both a t-shirt and jeans). Never modifies the
+    original stored file. Returns the temp file path, or None if not needed/unavailable.
+    """
+    if not image_path or not os.path.exists(image_path):
+        return None
+
+    detector = ClothingDetector.get_instance()
+    try:
+        detections = detector.detect(image_path)
+    except Exception as exc:
+        logger.debug("Temporary garment extraction skipped (%s)", exc)
+        return None
+
+    matching = [
+        d for d in detections
+        if d.get("confidence", 0) >= 0.30
+        and detector_category_to_vton_group(d.get("category")) == target_vton_group
+        and d.get("mask_data") is not None
+    ]
+    if not matching:
+        return None
+
+    conflicting = [
+        d for d in detections
+        if d.get("confidence", 0) >= 0.30
+        and detector_category_to_vton_group(d.get("category")) not in (None, target_vton_group)
+    ]
+
+    # If image already has transparent background and the strongest detection matches target_vton_group,
+    # it is already cleanly isolated — no need to re-crop.
+    with Image.open(image_path) as img:
+        has_transparency = (
+            img.mode == "RGBA" and img.split()[-1].getextrema()[0] < 250
+        )
+    valid_all = [d for d in detections if d.get("confidence", 0) >= 0.30]
+    top_overall = max(valid_all, key=lambda x: x["confidence"]) if valid_all else None
+    top_matches = top_overall is not None and detector_category_to_vton_group(top_overall.get("category")) == target_vton_group
+    if has_transparency and (not conflicting or top_matches):
+        return None
+
+    best = max(matching, key=lambda x: x["confidence"])
+    ok, _msg, cropped = _apply_mask_and_crop(image_path, best["mask_data"])
+    if not ok or cropped is None:
+        return None
+
+    target_dir = Path(output_dir) if output_dir else (Path(settings.MEDIA_ROOT) / "tryon_temp")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    temp_path = target_dir / f"vton_garm_{uuid.uuid4().hex[:10]}.png"
+    cropped.save(temp_path, "PNG")
+    logger.info(
+        "Isolated %s garment (%s, conf=%.4f) into temp VTON image: %s",
+        target_vton_group, best.get("raw_label"), best["confidence"], temp_path,
+    )
+    return str(temp_path)

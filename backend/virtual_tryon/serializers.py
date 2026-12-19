@@ -12,7 +12,17 @@ class UserTryOnPhotoSerializer(serializers.ModelSerializer):
 class TryOnResultSerializer(serializers.ModelSerializer):
     class Meta:
         model = TryOnResult
-        fields = ["id", "recommendation", "wardrobe_item", "result_image", "created_at"]
+        fields = [
+            "id",
+            "recommendation",
+            "wardrobe_item",
+            "person_image_hash",
+            "garment_image_hash",
+            "category",
+            "model_version",
+            "result_image",
+            "created_at",
+        ]
         read_only_fields = fields
 
 
@@ -24,6 +34,11 @@ class GenerateTryOnRequestSerializer(serializers.Serializer):
     wardrobe_item_id = serializers.IntegerField(
         required=False,
         help_text="ID of a specific wardrobe item to try on."
+    )
+    force_refresh = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Bypass cached TryOnResult and regenerate.",
     )
 
     def validate(self, data):
