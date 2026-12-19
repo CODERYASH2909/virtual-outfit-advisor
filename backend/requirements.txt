@@ -1,16 +1,29 @@
-Django>=6.0,<7.0
-djangorestframework>=3.16.1
-djangorestframework-simplejwt>=5.5.1
-django-cors-headers>=4.7.0
-django-filter>=25.1
-python-decouple==3.8
-psycopg[binary]>=3.2.0
-Pillow>=11.0.0
-requests==2.31.0
-gunicorn==22.0.0
-whitenoise==6.6.0
-ultralytics>=8.2.0
+# ==============================================================================
+# Virtual Fashion Assistant (VOA) - Backend Dependencies
+# ==============================================================================
+
+# Core Django & REST Framework
+Django>=5.0,<6.0
+djangorestframework>=3.15.0
+djangorestframework-simplejwt>=5.3.0
+django-cors-headers>=4.3.0
+django-filter>=24.0
+
+# Database & Environment Configuration
+psycopg2-binary>=2.9.0
+python-decouple>=3.8
+requests>=2.31.0
+gunicorn>=22.0.0
+whitenoise>=6.6.0
+
+# Computer Vision & Garment Detection (YOLOv8)
+Pillow>=10.0.0
 opencv-python-headless>=4.9.0
+ultralytics>=8.2.0
+
+# Virtual Try-On (VTON) & Neural Processing
+torch>=2.1.0
+torchvision>=0.16.0
 gradio_client>=1.5.0
 rembg>=2.0.50
 onnxruntime>=1.18.0

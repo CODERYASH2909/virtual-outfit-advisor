@@ -1,5 +1,5 @@
 """
-Django settings for the Virtual Outfit Advisor (VOA) backend.
+Django settings for the Virtual Fashion Assistant (VOA) backend.
 """
 from pathlib import Path
 from datetime import timedelta

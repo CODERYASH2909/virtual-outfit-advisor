@@ -1,7 +1,7 @@
 {
   "name": "virtual-outfit-advisor-frontend",
   "version": "1.0.0",
-  "description": "Frontend for Virtual Outfit Advisor (VOA) - HTML5, CSS3, TypeScript, Tailwind CSS",
+  "description": "Frontend for Virtual Fashion Assistant (VOA) - HTML5, CSS3, TypeScript, Tailwind CSS",
   "private": true,
   "scripts": {
     "build:css": "tailwindcss -i ./src/styles/input.css -o ./public/assets/styles.css --minify",
