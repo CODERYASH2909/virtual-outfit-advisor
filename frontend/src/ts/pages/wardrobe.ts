@@ -1,3 +1,4 @@
+
 import { requireAuth } from "../auth.js";
 import { renderSidebar } from "../components/navbar.js";
 import { apiRequest } from "../api.js";
@@ -42,13 +43,24 @@ async function loadItems(): Promise<void> {
 }
 
 function renderItemCard(item: WardrobeItem): string {
+  // Build full absolute image URL: API returns either a full URL (http://...) or a relative path (/media/...)
+  const imgSrc = item.image ? getImageUrl(item.image) : null;
+  const imgHtml = imgSrc
+    ? `<img
+        src="${imgSrc}"
+        class="h-full w-full object-contain drop-shadow-md transition-transform duration-300 group-hover:scale-105"
+        alt="${item.name}"
+        onerror="console.warn('[VOA Wardrobe] Image failed to load for item id=${item.id}:', this.src); this.onerror=null; this.parentElement.innerHTML='<div class=\'flex h-full items-center justify-center text-voa-300 text-sm flex-col gap-1\'><span style=\'font-size:2rem\'>🖼️</span><span>Image unavailable</span></div>'"
+      />`
+    : `<div class="flex h-full items-center justify-center text-voa-300 text-sm">No Image</div>`;
+
   return `
   <div class="card group relative flex flex-col">
     <button data-fav-id="${item.id}" class="absolute right-4 top-4 z-10 rounded-full bg-white/90 p-2 shadow-sm transition hover:scale-110">
       <span class="${item.is_favorite ? "text-rose-500" : "text-gray-300"}">&#9829;</span>
     </button>
     <div class="mb-4 flex h-44 w-full items-center justify-center overflow-hidden rounded-xl bg-gradient-to-b from-gray-50/80 to-voa-50/40 p-3 shadow-inner border border-gray-100/80">
-      ${item.image ? `<img src="${getImageUrl(item.image)}" class="h-full w-full object-contain drop-shadow-md transition-transform duration-300 group-hover:scale-105" alt="${item.name}" />` : `<div class="flex h-full items-center justify-center text-voa-300 text-sm">No Image</div>`}
+      ${imgHtml}
     </div>
     <h3 class="font-semibold text-ink-900">${item.name}</h3>
     <p class="text-xs text-gray-500 mb-2">${item.brand || "No brand"}</p>

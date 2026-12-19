@@ -7,6 +7,24 @@ __pycache__/
 .env
 venv/
 env/
+.venv/
+
+# AI / VTON Models & Checkpoints (Heavy binary files)
+*.pt
+*.pth
+*.bin
+*.onnx
+*.safetensors
+*.ckpt
+/backend/ai_engine/clothing_detection/weights/*.pt
+.rembg/
+models/
+checkpoints/
+
+# VTON Debug & Generated Results
+/backend/media/tryon_debug/
+/backend/media/tryon_processed/
+/backend/media/tryon_results/
 
 # Node / Frontend
 node_modules/

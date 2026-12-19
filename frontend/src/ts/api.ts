@@ -65,8 +65,11 @@ export async function apiRequest<T = any>(
     if (token) headers["Authorization"] = `Bearer ${token}`;
   }
 
+  const cleanPath = path.startsWith("/api/") ? path.slice(4) : path;
+  const targetUrl = `${API_BASE_URL}${cleanPath.startsWith("/") ? cleanPath : `/${cleanPath}`}`;
+
   const doFetch = () =>
-    fetch(`${API_BASE_URL}${path}`, {
+    fetch(targetUrl, {
       method,
       headers,
       body: body ? (isFormData ? (body as FormData) : JSON.stringify(body)) : undefined,

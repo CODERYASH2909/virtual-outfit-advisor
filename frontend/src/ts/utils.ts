@@ -1,13 +1,26 @@
 import { API_BASE_URL } from "./config.js";
 
-const BACKEND_URL = API_BASE_URL.replace("/api", "");
+const BACKEND_URL = API_BASE_URL.replace(/\/api\/?$/, "");
 
-export function getImageUrl(path: string | null): string | null {
+export function getImageUrl(path: string | null | undefined): string | null {
   if (!path) return null;
-  if (path.startsWith("http://") || path.startsWith("https://")) return path;
-  if (path.startsWith("/")) return `${BACKEND_URL}${path}`;
-  return `${BACKEND_URL}/${path}`;
+  const trimmed = String(path).trim();
+  if (!trimmed) return null;
+  if (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("blob:")
+  ) {
+    return trimmed;
+  }
+  const cleanPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  if (cleanPath.startsWith("/media/")) {
+    return `${BACKEND_URL}${cleanPath}`;
+  }
+  return `${BACKEND_URL}/media${cleanPath}`;
 }
+
 
 export function qs<T extends HTMLElement>(selector: string, parent: ParentNode = document): T {
   const el = parent.querySelector(selector);

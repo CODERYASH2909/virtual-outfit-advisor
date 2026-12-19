@@ -12,11 +12,21 @@ class UserTryOnPhotoSerializer(serializers.ModelSerializer):
 class TryOnResultSerializer(serializers.ModelSerializer):
     class Meta:
         model = TryOnResult
-        fields = ["id", "recommendation", "result_image", "created_at"]
+        fields = ["id", "recommendation", "wardrobe_item", "result_image", "created_at"]
         read_only_fields = fields
 
 
 class GenerateTryOnRequestSerializer(serializers.Serializer):
     recommendation_id = serializers.IntegerField(
+        required=False,
         help_text="ID of the recommendation whose outfit should be tried on."
     )
+    wardrobe_item_id = serializers.IntegerField(
+        required=False,
+        help_text="ID of a specific wardrobe item to try on."
+    )
+
+    def validate(self, data):
+        if not data.get("recommendation_id") and not data.get("wardrobe_item_id"):
+            raise serializers.ValidationError("Must provide either recommendation_id or wardrobe_item_id.")
+        return data

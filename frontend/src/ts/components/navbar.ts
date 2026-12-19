@@ -1,9 +1,10 @@
 import { getCurrentUser, logout } from "../auth.js";
 
 const NAV_ITEMS = [
-  { label: "Dashboard", href: "/pages/dashboard.html", icon: "grid" },
+  { label: "Dashboard", href: "/pages/dashboard.html", icon: "home" },
   { label: "Wardrobe", href: "/pages/wardrobe.html", icon: "shirt" },
-  { label: "Recommendations", href: "/pages/recommendations.html", icon: "sparkles" },
+  { label: "Virtual Try-On", href: "/pages/tryon.html", icon: "sparkles" },
+  { label: "Outfits", href: "/pages/recommendations.html", icon: "sparkles" },
   { label: "Outfits for Travel", href: "/pages/travel-planner.html", icon: "plane" },
   { label: "Favorites", href: "/pages/favorites.html", icon: "heart" },
   { label: "History", href: "/pages/history.html", icon: "clock" },
@@ -16,12 +17,12 @@ function ensureMobileTopbar(): void {
   bar.id = "voa-mobile-topbar";
   bar.className = "sticky top-0 z-40 flex items-center justify-between border-b border-gray-100 bg-white px-4 py-3 lg:hidden";
   bar.innerHTML = `
-    <div class="brand-orbit" aria-label="Virtual Outfit Advisor">
+    <div class="brand-orbit" aria-label="Virtual Fashion Assistant">
       <span class="brand-orbit-mark" aria-hidden="true">
         <span class="brand-orbit-cube"></span>
         <span class="brand-orbit-ring"></span>
       </span>
-      <span class="font-display text-lg font-semibold text-ink-900">Virtual Outfit Advisor</span>
+      <span class="font-display text-lg font-semibold text-ink-900">Virtual Fashion Assistant</span>
     </div>
     <button id="voa-mobile-menu-btn" class="rounded-lg border border-gray-200 p-2 text-gray-600">☰</button>
   `;
@@ -45,12 +46,12 @@ export function renderSidebar(mountId: string, activeHref: string): void {
   mount.innerHTML = `
     <div class="flex h-full flex-col justify-between">
       <div>
-        <div class="brand-orbit mb-8 px-2" aria-label="Virtual Outfit Advisor">
+        <div class="brand-orbit mb-8 px-2" aria-label="Virtual Fashion Assistant">
           <span class="brand-orbit-mark" aria-hidden="true">
             <span class="brand-orbit-cube"></span>
             <span class="brand-orbit-ring"></span>
           </span>
-          <span class="font-display text-lg font-semibold text-ink-900">Virtual Outfit Advisor</span>
+          <span class="font-display text-lg font-semibold text-ink-900">Virtual Fashion Assistant</span>
         </div>
         <nav class="flex flex-col gap-1">
           ${NAV_ITEMS.map(

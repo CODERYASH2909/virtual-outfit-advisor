@@ -44,6 +44,15 @@ class TryOnResult(models.Model):
         "recommendations.Recommendation",
         on_delete=models.CASCADE,
         related_name="tryon_results",
+        null=True,
+        blank=True,
+    )
+    wardrobe_item = models.ForeignKey(
+        "wardrobe.WardrobeItem",
+        on_delete=models.CASCADE,
+        related_name="tryon_results",
+        null=True,
+        blank=True,
     )
     result_image = models.ImageField(upload_to="tryon_results/")
     created_at = models.DateTimeField(auto_now_add=True)

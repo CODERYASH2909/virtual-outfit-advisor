@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Virtual Try-On — Virtual Fashion Assistant</title>
+  <meta name="description"
+    content="Virtually try on clothes from your digital wardrobe using AI." />
+  <link rel="stylesheet" href="/public/assets/styles.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
+</head>
+
+<body class="bg-app-gradient">
+  <div class="flex min-h-screen">
+    <aside id="sidebar-mount"
+      class="hidden w-64 flex-shrink-0 border-r border-gray-100/60 bg-white/70 backdrop-blur-xl p-5 lg:block scrollbar-thin">
+    </aside>
+
+    <main class="flex-1 p-6 md:p-10">
+      <div class="mb-8 animate-fade-in-up">
+        <h1 class="text-2xl font-bold text-ink-900">Virtual Try-On</h1>
+        <p class="text-sm text-gray-500">Upload a full-body photo and see how your clothes look on you.</p>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        
+        <!-- LEFT SIDE: Try-On Photo & Wardrobe -->
+        <div class="lg:col-span-7 space-y-6">
+          
+          <!-- SECTION 1: My Try-On Photo -->
+          <div class="card animate-fade-in-up">
+            <h2 class="text-lg font-semibold text-ink-900 mb-3">1. My Try-On Photo</h2>
+            <p class="text-xs text-gray-500 mb-4">For best virtual try-on results, upload a clear full-body photo with your entire body visible, standing approximately upright, with good lighting and minimal obstruction.</p>
+            
+            <div id="photo-upload-container">
+                <label class="tryon-dropzone" for="photo-file-input">
+                  <input id="photo-file-input" type="file" accept="image/jpeg,image/jpg,image/png,image/webp"
+                    class="hidden" />
+                  <div
+                    class="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-voa-50 text-voa-600 shadow-sm border border-voa-100 group-hover:scale-110 group-hover:bg-voa-100 transition-all">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24"
+                      stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                    </svg>
+                  </div>
+                  <p class="text-xs font-semibold text-ink-900 group-hover:text-voa-800 transition-colors">Upload Full Body Photo</p>
+                </label>
+            </div>
+
+            <div id="photo-display-container" class="hidden space-y-4">
+                <div class="h-64 w-full flex items-center justify-center bg-slate-900/5 rounded-xl border border-gray-100 overflow-hidden relative">
+                  <img id="photo-current-img" class="h-full object-contain" alt="Your saved full-body photo" />
+                </div>
+                <div class="flex items-center gap-4">
+                  <label for="photo-file-input-replace"
+                    class="btn-secondary text-sm !py-2.5 flex-1 cursor-pointer text-center">
+                    Change Photo
+                    <input id="photo-file-input-replace" type="file" accept="image/jpeg,image/jpg,image/png,image/webp" class="hidden" />
+                  </label>
+                </div>
+            </div>
+          </div>
+
+          <!-- SECTION 2: My Wardrobe -->
+          <div class="card animate-fade-in-up animate-delay-100">
+            <h2 class="text-lg font-semibold text-ink-900 mb-3">2. Select Garment to Try On</h2>
+            <div id="wardrobe-items-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-4 max-h-96 overflow-y-auto scrollbar-thin p-1">
+              <!-- Dynamically populated wardrobe items -->
+              <p class="text-sm text-gray-400 col-span-full">Loading wardrobe items...</p>
+            </div>
+          </div>
+          
+        </div>
+
+        <!-- RIGHT SIDE: Try-On Preview -->
+        <div class="lg:col-span-5">
+          <div class="card sticky top-6 animate-fade-in-up animate-delay-200 min-h-[400px] flex flex-col">
+            <h2 class="text-lg font-semibold text-ink-900 mb-3 flex items-center justify-between">
+              Try-On Preview
+              <span id="tryon-status" class="text-xs font-normal px-2 py-1 bg-gray-100 text-gray-600 rounded-md">Waiting for selection</span>
+            </h2>
+            
+            <div id="tryon-alert" class="hidden mb-4 p-3 rounded-lg text-sm text-center"></div>
+
+            <div id="tryon-preview-container" class="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-gray-200 rounded-xl bg-gray-50/50 p-4">
+               <div id="tryon-placeholder" class="text-center text-gray-400">
+                   <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 mx-auto mb-2 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                   </svg>
+                   <p class="text-sm">Select a garment to see the AI preview.</p>
+               </div>
+
+               <div id="tryon-loading" class="hidden text-center">
+                   <div class="h-10 w-10 border-4 border-voa-200 border-t-voa-600 rounded-full animate-spin mx-auto mb-4"></div>
+                   <p class="text-sm font-semibold text-ink-900">Generating your virtual outfit...</p>
+                   <p class="text-xs text-gray-500 mt-2 max-w-[200px] mx-auto">This may take a few moments depending on the AI model availability.</p>
+               </div>
+
+               <img id="tryon-result-img" class="hidden w-full h-auto max-h-[500px] object-contain rounded-lg shadow-sm" alt="Try-On Result" />
+            </div>
+            
+            <div id="tryon-actions" class="hidden mt-4 pt-4 border-t border-gray-100">
+                <button id="retry-btn" class="btn-secondary w-full">Try Another Item</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="/public/assets/js/pages/tryon.js"></script>
+</body>
+</html>
