@@ -151,6 +151,7 @@ class GenerateTryOnView(APIView):
         serializer.is_valid(raise_exception=True)
         rec_id = serializer.validated_data.get("recommendation_id")
         item_id = serializer.validated_data.get("wardrobe_item_id")
+        item_ids = serializer.validated_data.get("wardrobe_item_ids", [])
 
         # 1. Check user photo (always fetch fresh from DB, never rely on cached OneToOne descriptor).
         try:
@@ -164,7 +165,7 @@ class GenerateTryOnView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # 2. Fetch recommendation or wardrobe item.
+        # 2. Fetch recommendation or wardrobe item(s).
         recommendation = None
         wardrobe_item_obj = None
         garment_items = []
@@ -203,65 +204,69 @@ class GenerateTryOnView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        elif item_id:
-            try:
-                wardrobe_item_obj = WardrobeItem.objects.get(id=item_id, user=request.user)
-            except WardrobeItem.DoesNotExist:
-                return Response(
-                    {"success": False, "message": "Wardrobe item not found."},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
+        elif item_id or item_ids:
+            # Handle both single item_id and multiple item_ids
+            ids_to_process = [item_id] if item_id else item_ids
 
-            # Validate the item has a stored image
-            if not wardrobe_item_obj.image:
-                return Response(
-                    {
-                        "success": False,
-                        "message": (
-                            f'"{wardrobe_item_obj.name}" has no image uploaded. '
-                            "Please edit this wardrobe item and upload a photo first."
-                        ),
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            for wid in ids_to_process:
+                try:
+                    wardrobe_item_obj = WardrobeItem.objects.get(id=wid, user=request.user)
+                except WardrobeItem.DoesNotExist:
+                    return Response(
+                        {"success": False, "message": f"Wardrobe item {wid} not found."},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
 
-            if not os.path.exists(wardrobe_item_obj.image.path):
-                return Response(
-                    {
-                        "success": False,
-                        "message": (
-                            f'The image file for "{wardrobe_item_obj.name}" could not be found on disk. '
-                            "Please re-upload the garment photo."
-                        ),
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+                # Validate the item has a stored image
+                if not wardrobe_item_obj.image:
+                    return Response(
+                        {
+                            "success": False,
+                            "message": (
+                                f'"{wardrobe_item_obj.name}" has no image uploaded. '
+                                "Please edit this wardrobe item and upload a photo first."
+                            ),
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
 
-            # Check supported VTON category
-            cloth_type = map_category_to_cloth_type(wardrobe_item_obj.category)
-            if not cloth_type:
-                cat_display = dict(WardrobeItem.CATEGORY_CHOICES).get(wardrobe_item_obj.category, wardrobe_item_obj.category)
-                return Response(
-                    {
-                        "success": False,
-                        "message": (
-                            f'"{wardrobe_item_obj.name}" is categorised as "{cat_display}", '
-                            "which is not currently supported by Virtual Try-On. "
-                            "Supported categories: Tops, Bottoms, Dresses, Outerwear, Sportswear."
-                        ),
-                        "unsupported_category": True,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+                if not os.path.exists(wardrobe_item_obj.image.path):
+                    return Response(
+                        {
+                            "success": False,
+                            "message": (
+                                f'The image file for "{wardrobe_item_obj.name}" could not be found on disk. '
+                                "Please re-upload the garment photo."
+                            ),
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
 
-            # Use the stored wardrobe image as-is — never modify the wardrobe record
-            garment_items.append({
-                "name": wardrobe_item_obj.name,
-                "category": wardrobe_item_obj.category,
-                "tags": wardrobe_item_obj.tags,
-                "image_path": wardrobe_item_obj.image.path,
-                "updated_at": wardrobe_item_obj.updated_at,
-            })
+                # Check supported VTON category
+                cloth_type = map_category_to_cloth_type(wardrobe_item_obj.category)
+                if not cloth_type:
+                    cat_display = dict(WardrobeItem.CATEGORY_CHOICES).get(wardrobe_item_obj.category, wardrobe_item_obj.category)
+                    return Response(
+                        {
+                            "success": False,
+                            "message": (
+                                f'"{wardrobe_item_obj.name}" is categorised as "{cat_display}", '
+                                "which is not currently supported by Virtual Try-On. "
+                                "Supported categories: Tops, Bottoms, Dresses, Outerwear, Sportswear."
+                            ),
+                            "unsupported_category": True,
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                # Use the stored wardrobe image as-is — never modify the wardrobe record
+                garment_items.append({
+                    "name": wardrobe_item_obj.name,
+                    "category": wardrobe_item_obj.category,
+                    "tags": wardrobe_item_obj.tags,
+                    "image_path": wardrobe_item_obj.image.path,
+                    "updated_at": wardrobe_item_obj.updated_at,
+                })
 
         if not garment_items:
             return Response(

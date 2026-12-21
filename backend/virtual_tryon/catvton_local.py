@@ -165,12 +165,13 @@ def _build_body_mask_pil(person_img: Image.Image, vton_category: str) -> Image.I
         src = np.maximum(upper_m, dress_m)
         if src.sum() > 500:
             dil = cv2.dilate(src * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25)), iterations=1)
-            # Protect lower garment and head/face
+            # Protect lower garment and head/face with aggressive dilation to prevent overlap
             head_cut = max(0, p_top + int(p_h * 0.17))
             dil[:head_cut, :] = 0
             if lower_m.sum() > 500:
-                lower_erode = cv2.erode(lower_m * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)), iterations=1)
-                dil[lower_erode > 127] = 0
+                # Erode lower garment mask to create a strong protection zone
+                lower_protect = cv2.dilate(lower_m * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (35, 35)), iterations=1)
+                dil[lower_protect > 127] = 0
             mask_binary = (dil > 127).astype(np.uint8)
             logger.info("[CatVTON Mask] upper_body YOLO mask: %d px", int(mask_binary.sum()))
         if mask_binary.sum() < 500:
@@ -178,14 +179,24 @@ def _build_body_mask_pil(person_img: Image.Image, vton_category: str) -> Image.I
             x2 = min(w, p_right - int(p_w * 0.05))
             y1 = max(0, p_top + int(p_h * 0.18))
             y2 = min(h, p_top + int(p_h * 0.52))
-            mask_binary[y1:y2, x1:x2] = 1
+            # Ensure anatomical fallback also respects lower garment
+            if lower_m.sum() > 500:
+                lower_protect = cv2.dilate(lower_m * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (35, 35)), iterations=1)
+                mask_region = np.zeros_like(mask_binary)
+                mask_region[y1:y2, x1:x2] = 1
+                mask_region[lower_protect > 127] = 0
+                mask_binary = np.maximum(mask_binary, mask_region)
+            else:
+                mask_binary[y1:y2, x1:x2] = 1
             logger.info("[CatVTON Mask] upper_body anatomical fallback: %d px", int(mask_binary.sum()))
 
     elif vton_category == "lower_body":
         if lower_m.sum() > 500:
             dil = cv2.dilate(lower_m * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (29, 29)), iterations=1)
+            # Protect upper garment with dilation to prevent overlap
             if upper_m.sum() > 500:
-                dil[upper_m > 0] = 0
+                upper_protect = cv2.dilate(upper_m * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (35, 35)), iterations=1)
+                dil[upper_protect > 127] = 0
             shoe_cut = int(p_bottom - p_h * 0.05)
             dil[shoe_cut:, :] = 0
             mask_binary = (dil > 127).astype(np.uint8)
@@ -195,7 +206,15 @@ def _build_body_mask_pil(person_img: Image.Image, vton_category: str) -> Image.I
             x2 = min(w, p_right - int(p_w * 0.12))
             y1 = max(0, p_top + int(p_h * 0.48))
             y2 = min(h, int(p_bottom - p_h * 0.05))
-            mask_binary[y1:y2, x1:x2] = 1
+            # Ensure anatomical fallback also respects upper garment
+            if upper_m.sum() > 500:
+                upper_protect = cv2.dilate(upper_m * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (35, 35)), iterations=1)
+                mask_region = np.zeros_like(mask_binary)
+                mask_region[y1:y2, x1:x2] = 1
+                mask_region[upper_protect > 127] = 0
+                mask_binary = np.maximum(mask_binary, mask_region)
+            else:
+                mask_binary[y1:y2, x1:x2] = 1
             logger.info("[CatVTON Mask] lower_body anatomical fallback: %d px", int(mask_binary.sum()))
 
     else:  # dresses

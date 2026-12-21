@@ -35,6 +35,11 @@ class GenerateTryOnRequestSerializer(serializers.Serializer):
         required=False,
         help_text="ID of a specific wardrobe item to try on."
     )
+    wardrobe_item_ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        required=False,
+        help_text="List of wardrobe item IDs for multi-garment try-on (e.g., top + bottom)."
+    )
     force_refresh = serializers.BooleanField(
         required=False,
         default=False,
@@ -42,6 +47,12 @@ class GenerateTryOnRequestSerializer(serializers.Serializer):
     )
 
     def validate(self, data):
-        if not data.get("recommendation_id") and not data.get("wardrobe_item_id"):
-            raise serializers.ValidationError("Must provide either recommendation_id or wardrobe_item_id.")
+        has_rec = data.get("recommendation_id")
+        has_single = data.get("wardrobe_item_id")
+        has_multi = data.get("wardrobe_item_ids") and len(data.get("wardrobe_item_ids", [])) > 0
+
+        if not has_rec and not has_single and not has_multi:
+            raise serializers.ValidationError(
+                "Must provide recommendation_id, wardrobe_item_id, or wardrobe_item_ids."
+            )
         return data

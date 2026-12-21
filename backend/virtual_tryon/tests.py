@@ -282,6 +282,51 @@ class GenerateTryOnAPITests(APITestCase):
         self.assertFalse(res.data["success"])
         self.assertTrue(res.data.get("validation_error"))
 
+    @patch("virtual_tryon.services.ClothingDetector")
+    @patch("virtual_tryon.views.run_virtual_tryon")
+    def test_selected_outfit_supports_single_and_two_items(self, mock_run, mock_detector_cls):
+        bottom_buf = BytesIO()
+        Image.new("RGBA", (200, 300), (30, 80, 40, 255)).save(bottom_buf, "PNG")
+        bottom_buf.seek(0)
+        bottom = WardrobeItem.objects.create(
+            user=self.user,
+            name="Everyday Jeans",
+            category="bottom",
+            color="Green",
+            image=SimpleUploadedFile("jeans.png", bottom_buf.read(), content_type="image/png"),
+        )
+
+        def detect_garment(path):
+            if path == self.item.image.path:
+                return [{"raw_label": "long_sleeved_shirt", "category": "Shirt", "confidence": 0.94}]
+            return [{"raw_label": "trousers", "category": "Pants", "confidence": 0.92}]
+
+        mock_detector_cls.get_instance.return_value.detect.side_effect = detect_garment
+        result_path = Path(self.item.image.path).parent / "mock_selected_outfit.png"
+        Image.new("RGB", (768, 1024), (10, 20, 30)).save(result_path, "PNG")
+        mock_run.return_value = (
+            str(result_path),
+            [{"name": "selected outfit", "status": "applied"}],
+        )
+
+        try:
+            for selected_items in ([self.item], [self.item, bottom]):
+                with self.subTest(item_count=len(selected_items)):
+                    response = self.client.post(
+                        "/api/tryon/generate/",
+                        {"wardrobe_item_ids": [item.id for item in selected_items]},
+                        format="json",
+                    )
+                    self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+                    self.assertTrue(response.data["success"])
+                    self.assertEqual(
+                        [item["name"] for item in mock_run.call_args.args[1]],
+                        [item.name for item in selected_items],
+                    )
+        finally:
+            if result_path.exists():
+                result_path.unlink()
+
     @patch("django.utils.log.AdminEmailHandler.emit")
     @patch("virtual_tryon.services.ClothingDetector")
     @patch("virtual_tryon.services.call_ai_vton_api", side_effect=TryOnInferenceError("ZeroGPU quota exceeded"))
