@@ -250,7 +250,7 @@ def run_local_catvton(
     person_img_path: str,
     garment_img_path: str,
     vton_category: str,
-    num_inference_steps: int = 30,
+    num_inference_steps: int = 20,
     guidance_scale: float = 2.5,
     seed: int = 42,
 ) -> str:
